@@ -1,0 +1,18 @@
+# Core ML stack
+torch==2.11.0
+pandas==2.3.3
+numpy==2.3.5
+scikit-learn==1.7.2
+
+# Plotting + reporting
+matplotlib==3.10.6
+seaborn==0.13.2
+tqdm==4.67.1
+
+# Dev / testing
+pytest==8.4.2
+
+# Optional — Tier 4 serving stack. Uncomment to install.
+# fastapi==0.118.0
+# uvicorn==0.37.0
+# streamlit==1.44.1

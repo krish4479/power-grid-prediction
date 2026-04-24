@@ -1,0 +1,15 @@
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ipynb_checkpoints
+outputs/*.pth
+outputs/*.png
+outputs/*.txt
+outputs/*.csv
+outputs/*.json
+data/*.zip
+data/*.csv
+.git
+.venv
+venv
