@@ -65,9 +65,13 @@ def _load_default_frame() -> pd.DataFrame:
     return load_and_merge(CFG.data_dir, verbose=False)
 
 
-@st.cache_data
-def _prepare_pipeline() -> Dict[str, object]:
+@st.cache_data(show_spinner="Running preprocessing pipeline (~30-60s)…")
+def _prepare_pipeline_v2(expected_n_features: int) -> Dict[str, object]:
     """Run the exact training-time preprocessing pipeline once per session.
+
+    The version suffix and ``expected_n_features`` arg are part of the
+    cache key — bumping either invalidates the cache, which is what we
+    want when the feature set or model changes.
 
     Returns a dict bundling the concatenated scaled frame (train+val+test,
     chronological per-building), the canonical feature_cols list, and the
@@ -76,6 +80,12 @@ def _prepare_pipeline() -> Dict[str, object]:
     """
     df_raw = load_and_merge(CFG.data_dir, verbose=False)
     train_ds, val_ds, test_ds, split = prepare_datasets(df_raw, verbose=False)
+    if len(split.feature_cols) != expected_n_features:
+        raise RuntimeError(
+            f"Pipeline produced {len(split.feature_cols)} features but the "
+            f"trained model expects {expected_n_features}. "
+            f"feature_cols: {split.feature_cols}"
+        )
     # Stitch the three scaled splits back into one chronological frame.
     # Ordering: train | val | test (matches per-building timeline order).
     scaled = pd.concat(
@@ -152,7 +162,22 @@ if model is None:
     st.stop()
 
 # --- Sidebar controls ---
-pipeline = _prepare_pipeline()
+# Read the model's expected feature count straight from the LSTM weights
+# so it stays in lock-step with the trained checkpoint.
+expected_n_features = int(model.lstm1.weight_ih_l0.shape[1])
+
+try:
+    pipeline = _prepare_pipeline_v2(expected_n_features)
+except RuntimeError as exc:
+    # Most likely cause: pipeline produced a different feature count than
+    # the trained model expects. Surface the error clearly and offer a
+    # one-click cache-clear so the user can recover without restarting.
+    st.error(str(exc))
+    if st.button("Clear preprocessing cache and retry"):
+        st.cache_data.clear()
+        st.rerun()
+    st.stop()
+
 scaled = pipeline["scaled"]
 feature_cols: list = pipeline["feature_cols"]
 bid_map: dict = pipeline["building_id_map"]
@@ -177,6 +202,17 @@ raw_group = (
     .set_index("timestamp")
 )
 feats = group[feature_cols].to_numpy(dtype=np.float32)
+
+if feats.shape[1] != expected_n_features:
+    st.error(
+        f"Feature mismatch: dashboard produced {feats.shape[1]} channels "
+        f"but the model expects {expected_n_features}. "
+        f"Resolved feature_cols ({len(feature_cols)}): {feature_cols}"
+    )
+    if st.button("Clear cache and retry"):
+        st.cache_data.clear()
+        st.rerun()
+    st.stop()
 
 encoded_bid = bid_map.get(int(building), 0)  # 0 = UNK if not in train
 probs = _windowed_scores(model, feats, CFG.window_size, encoded_bid)
